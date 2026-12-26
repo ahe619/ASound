@@ -2,7 +2,7 @@
 // mount(root, {onExit}) returns a cleanup function; its text keys are "<id>.*".
 import { state } from "./state.js";
 import { $, h, icon } from "./util.js";
-import { t, addStrings } from "./i18n.js";
+import { t, addStrings, loadLocale } from "./i18n.js";
 import { navigate, goBack, currentRoute, registerTab, registerTabCleanup } from "./nav.js";
 import { stopSpeaking } from "./speech.js";
 import { handsFree } from "./mic.js";
@@ -16,33 +16,56 @@ const MODES = [
 let version = 0;
 let dispose = null;
 const styles = new Map();
-let initialized = null;
+const practiceStrings = new Map();
+let initialized = false;
 
-// Titles are needed by the cards before a mode is opened. Keep both languages available
-// so changing the interface language does not need another download.
+// Only the cards need text at startup. Keep them in sync with the feature files
+// (test_startup_resilience) without making any practice download block navigation.
 export function initModes() {
-  if (!initialized) {
-    registerTabCleanup("mode", disposeMode);
-    registerTab("mode", route => {
-      const mode = MODES.find(m => m.id === route.mode);
+  if (initialized) return;
+  initialized = true;
+  addStrings("zh", {
+    "retell.title": "缩时复述",
+    "retell.pitch": "同一段内容讲三遍，每遍时间更短，越讲越流利。",
+    "phone.title": "电话实战",
+    "phone.pitch": "留学生最怕的电话：拼名字、报号码、说日期，线路还不太清楚。",
+    "ladder.title": "弱读阶梯",
+    "ladder.pitch": "一次拆解一条规则，听懂美国人的快语速：wanna、gonna、lemme、whaddaya。",
+  });
+  addStrings("en", {
+    "retell.title": "Shrinking Retell",
+    "retell.pitch": "Say the same thing three times with less time each round, until it flows.",
+    "phone.title": "Phone Line",
+    "phone.pitch": "The calls you dread: spell your name, read out numbers and dates over a crackly line.",
+    "ladder.title": "Reduction Ladder",
+    "ladder.pitch": "Decode fast American speech one rule at a time: wanna, gonna, lemme, whaddaya.",
+  });
+  registerTabCleanup("mode", disposeMode);
+  registerTab("mode", route => {
+    const mode = MODES.find(m => m.id === route.mode);
+    if (mode) renderMode(mode);
+  });
+  // Stop recording on exit without moving browser history during pagehide.
+  window.addEventListener("pagehide", () => { if (state.tab === "mode") disposeMode(); });
+  window.addEventListener("pageshow", event => {
+    if (event.persisted && state.tab === "mode") {
+      const mode = MODES.find(m => m.id === currentRoute().mode);
       if (mode) renderMode(mode);
-    });
-    // Stop recording on exit without moving browser history during pagehide.
-    window.addEventListener("pagehide", () => { if (state.tab === "mode") disposeMode(); });
-    window.addEventListener("pageshow", event => {
-      if (event.persisted && state.tab === "mode") {
-        const mode = MODES.find(m => m.id === currentRoute().mode);
-        if (mode) renderMode(mode);
-      }
-    });
-    initialized = Promise.all(MODES.map(async (m) => {
-      const res = await fetch(`locales/feat/${m.id}.json`);
-      if (!res.ok) throw new Error(`missing practice strings: ${m.id}`);
-      const strings = await res.json();
+    }
+  });
+}
+
+function loadPracticeStrings(id) {
+  if (!practiceStrings.has(id)) {
+    practiceStrings.set(id, loadLocale(`feat/${id}`).then(strings => {
+      if (!strings.en || !strings.zh) throw new Error(`missing practice strings: ${id}`);
       for (const [lang, dict] of Object.entries(strings)) addStrings(lang, dict);
+    }).catch(error => {
+      practiceStrings.delete(id);
+      throw error;
     }));
   }
-  return initialized;
+  return practiceStrings.get(id);
 }
 
 function loadStyle(id) {
@@ -88,13 +111,14 @@ async function renderMode(m) {
   root.setAttribute("aria-busy", "true");
   $("#view-mode").scrollTop = 0;
   try {
-    const [mod] = await Promise.all([m.load(), loadStyle(m.id), initModes()]);
+    const [mod] = await Promise.all([m.load(), loadStyle(m.id), loadPracticeStrings(m.id)]);
     if (mine !== version || state.tab !== "mode") return;
     dispose = mod.mount(root, { onExit: closeMode });
   } catch (e) {
     if (mine !== version || state.tab !== "mode") return;
     console.error(e);
-    root.append(h("p", { class: "banner" }, t("modes.failed")), h("button", { type: "button", class: "btn", onclick: closeMode }, t("models.back")));
+    root.append(h("p", { class: "banner", role: "alert" }, t("modes.failed")),
+      h("button", { type: "button", class: "btn", onclick: () => renderMode(m) }, t("chat.retry")));
   } finally {
     if (mine === version) root.removeAttribute("aria-busy");
   }

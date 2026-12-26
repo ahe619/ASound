@@ -16,23 +16,44 @@ const RTL = new Set(["ar", "fa", "he", "ur"]);
 let lang = "zh";
 let dict = {};
 let fallback = {};
+let languageRequest = 0;
 const extra = {}; // lang -> strings added by feature modules (addStrings)
 
-async function loadLocale(code) {
-  const res = await fetch(`locales/${code}.json`, { cache: "no-cache" });
-  if (!res.ok) throw new Error(`missing locale ${code}`);
-  return res.json();
+export async function loadLocale(code) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  try {
+    const res = await fetch(`locales/${code}.json`, { cache: "no-cache", signal: controller.signal });
+    if (!res.ok) throw new Error(`missing locale ${code}`);
+    const strings = await res.json();
+    if (!strings || typeof strings !== "object" || Array.isArray(strings) || !Object.keys(strings).length) {
+      throw new Error(`invalid locale ${code}`);
+    }
+    return strings;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function setLanguage(code) {
-  lang = UI_LANGS.some(([c]) => c === code) ? code : "en";
-  // English (the fallback) and the chosen language load in parallel: one round trip instead of two.
-  const [en, own] = await Promise.all([
-    Object.keys(fallback).length ? fallback : loadLocale("en"),
-    lang === "en" ? null : loadLocale(lang).catch(() => ({})),
+  const mine = ++languageRequest;
+  const selected = UI_LANGS.some(([c]) => c === code) ? code : "en";
+  const english = () => Object.keys(fallback).length ? fallback : loadLocale("en").catch(() => null);
+  // check_i18n.py enforces complete Chinese coverage. Only partial translations need
+  // the English dictionary in parallel. A failed Chinese request can still use it.
+  const [own, en] = await Promise.all([
+    selected === "en" ? null : loadLocale(selected).catch(() => null),
+    selected === "zh" ? null : english(),
   ]);
-  fallback = en;
-  dict = lang === "en" ? fallback : own;
+  const base = selected === "zh" && !own ? await english() : en;
+  if (mine !== languageRequest) return;
+  if (!own && !base) {
+    if (Object.keys(dict).length) return; // Keep a working interface after an offline language switch.
+    throw new Error("Interface language unavailable");
+  }
+  lang = selected;
+  if (base) fallback = base;
+  dict = own || base;
   document.documentElement.lang = HTML_LANG[lang] || lang;
   document.documentElement.dir = RTL.has(lang) ? "rtl" : "ltr";
   applyI18n(document);

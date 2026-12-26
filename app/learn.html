@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>轻松学英语 · ASound</title>
+<meta name="description" content="每天三句生活英语。听一听，跟着说，再选一选中文意思。">
+<meta name="theme-color" content="#FFFFFF">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="轻松学英语">
+<link rel="icon" href="img/logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="manifest" href="learn.webmanifest">
+<script src="js/theme.js"></script>
+<link rel="stylesheet" href="css/beginner.css">
+<link rel="modulepreload" href="js/beginner-course.js">
+<link rel="modulepreload" href="js/beginner-player.js">
+<link rel="modulepreload" href="js/beginner-progress.js">
+<link rel="modulepreload" href="js/util.js">
+<link rel="modulepreload" href="js/updates.js">
+<script type="module" src="js/beginner.js"></script>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="brand"><img src="img/logo.svg" width="34" height="34" alt="ASound">轻松学英语</div>
+    <button id="large" aria-pressed="false">大字</button>
+    <button id="theme-toggle" aria-label="切换白天或夜间模式"></button>
+  </div>
+</header>
+<nav aria-label="入门学习">
+  <a href="#study"><svg viewBox="0 0 24 24"><path d="M3 5q4-2 9 1 5-3 9-1v15q-4-2-9 0-5-2-9 0zM12 6v14"/></svg>学英语</a>
+  <a href="#courses"><svg viewBox="0 0 24 24"><path d="M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1"/></svg>选课程</a>
+  <a href="#review"><svg viewBox="0 0 24 24"><path d="M3 5v5h5M3 10a9 9 0 1 1 1 7M12 7v5l3 2"/></svg>复习<span id="due" hidden></span></a>
+</nav>
+<main id="main" tabindex="-1">
+  <section class="card loading">
+    <h1 lang="en">Hello.</h1>
+    <p>你好。先听一句，跟着说说看。</p>
+    <audio controls preload="none" src="beginner-audio/greetings-1.mp3"></audio>
+    <p>正在打开课程。等得太久？<a href="learn.html">重新加载</a></p>
+  </section>
+</main>
+<footer>
+  <p id="storage" role="status" hidden>这次可以正常练习，关闭网页后进度可能无法保留。</p>
+  <div id="update" role="status"></div>
+  <a id="full" href="./#vocab">全部功能</a><span>ASound · V1.1.0</span>
+</footer>
+</body>
+</html>

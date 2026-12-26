@@ -7,7 +7,7 @@ const SCOPE = new URL(self.registration.scope);
 const PREFIX = `asound-shell-v2:${encodeURIComponent(SCOPE.href)}:`;
 const CACHE = PREFIX + RELEASE;
 const MARKER = new URL("__asound_release__", SCOPE).href;
-const urls = new Set(ASSETS.map((a) => new URL(a.url, SCOPE).href));
+const assetsByURL = new Map(ASSETS.map((a) => [new URL(a.url, SCOPE).href, a]));
 const indexURL = new URL("index.html", SCOPE).href;
 const runtimeRequests = new Map();
 const cancelledRuntimes = new Map();
@@ -164,6 +164,17 @@ async function completeCaches() {
   return out.sort((a, b) => b.installed - a.installed);
 }
 
+// Thousands of dictionary shards and optional pictures are normally absent.
+// List the existing keys once instead of issuing cache lookups for every possible file.
+async function usedLazyAssets(releases) {
+  if (!releases.length) return [];
+  const keys = new Set();
+  for (const { cache } of releases) {
+    for (const request of await cache.keys()) keys.add(request.url);
+  }
+  return ASSETS.filter(asset => asset.lazy && keys.has(new URL(asset.url, SCOPE).href));
+}
+
 async function installRelease() {
   // Raw app/ is for online development; release snapshots must come from build_web.py.
   if (!ASSETS.length || RELEASE === "development") throw new Error("Build the web release first.");
@@ -182,7 +193,7 @@ async function installRelease() {
   const previous = await completeCaches();
   const target = await caches.open(CACHE);
   try {
-    for (const asset of ASSETS) {
+    async function store(asset) {
       const url = new URL(asset.url, SCOPE).href;
       let response = null;
       // The runtimes and fonts seldom change. Reuse them without downloading them again.
@@ -190,21 +201,26 @@ async function installRelease() {
         const hit = await old.cache.match(url);
         if (hit && await digest(hit) === asset.sha256) { response = hit; break; }
       }
-      // On-demand assets (speech runtimes, word pictures) are not downloaded up front: a first visit on a phone
-      // should not fetch tens of megabytes it may never use. The fetch handler caches them, verified, on first use.
-      // One this device already used (an older release holds it) changed in this release: fetch it now, so the
-      // update still works offline.
-      if (!response && asset.lazy) {
-        let used = false;
-        for (const old of previous) if (await old.cache.match(url)) { used = true; break; }
-        if (!used) continue;
-      }
       if (!response) {
         // no-cache: a conditional request, so files the page just loaded come back as 304 (still hash-checked)
         response = await fetchAsset(asset, url, undefined, "no-cache");
       }
       await target.put(url, response);
     }
+    // Bound network concurrency on a phone. Drain in-flight writes before removing a failed
+    // snapshot. Large, previously used runtimes are verified serially to limit peak memory.
+    const pending = ASSETS.filter(asset => !asset.lazy).values();
+    let failure;
+    async function installShell() {
+      for (const asset of pending) {
+        if (failure) return;
+        try { await store(asset); }
+        catch (error) { failure = error || new Error("Release asset failed"); return; }
+      }
+    }
+    await Promise.all(Array.from({ length: 4 }, installShell));
+    if (failure) throw failure;
+    for (const asset of await usedLazyAssets(previous)) await store(asset);
     // Only a completely verified snapshot gets this marker.
     await target.put(MARKER, new Response(JSON.stringify({ version: RELEASE, installed: Date.now(), abortSafe: true }), {
       headers: { "Content-Type": "application/json" },
@@ -257,7 +273,7 @@ self.addEventListener("activate", (event) => {
     // An on-demand file first used after this release was installed may sit only in a cache deleted below
     // (several updates arrived while one window stayed open). Keep a verified copy.
     const target = await caches.open(CACHE);
-    for (const asset of doomed.length ? ASSETS.filter((a) => a.lazy) : []) {
+    for (const asset of await usedLazyAssets(doomed)) {
       const url = new URL(asset.url, SCOPE).href;
       if (await target.match(url)) continue;
       for (const release of doomed) {
@@ -301,6 +317,24 @@ self.addEventListener("message", (event) => {
   })());
 });
 
+// Some mobile media players probe with bytes=0-1 before asking for the rest.
+// Always cache and verify the complete clip, then serve a single range locally.
+async function clipResponse(response, request) {
+  const range = /^bytes=(\d*)-(\d*)$/i.exec(request.headers.get("Range") || "");
+  if (!range || (!range[1] && !range[2]) || request.headers.has("If-Range")) return response;
+  const bytes = await response.arrayBuffer();
+  const size = bytes.byteLength;
+  const start = range[1] ? Number(range[1]) : Math.max(size - Number(range[2]), 0);
+  const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+  if (start > end || start >= size) {
+    return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
+  }
+  return new Response(bytes.slice(start, end + 1), { status: 206, headers: {
+    "Accept-Ranges": "bytes", "Content-Type": "audio/mpeg",
+    "Content-Length": String(end - start + 1), "Content-Range": `bytes ${start}-${end}/${size}`,
+  } });
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
@@ -310,31 +344,39 @@ self.addEventListener("fetch", (event) => {
   url.search = "";
   url.hash = "";
   if (url.href === SCOPE.href) url.href = indexURL;
-  if (!urls.has(url.href)) return; // Models, API calls and unrelated URLs have their own policies.
-  const asset = ASSETS.find((a) => new URL(a.url, SCOPE).href === url.href);
+  const asset = assetsByURL.get(url.href);
+  if (!asset) return; // Models, API calls and unrelated URLs have their own policies.
+  const clip = asset.url.startsWith("beginner-audio/");
+  const serve = response => clip ? clipResponse(response, request) : response;
   const runtime = runtimeRequest(event, asset);
   event.respondWith((async () => {
     try {
       if (runtime?.rejected) throw new Error("Runtime request limit or duplicate ID");
       const signal = runtime?.controller.signal || request.signal;
       checkAborted(signal);
-      const cached = await (await caches.open(CACHE)).match(url.href);
+      const cache = await caches.open(CACHE);
+      const cached = await cache.match(url.href);
       checkAborted(signal);
-      if (cached) return cached;
+      if (cached) return await serve(cached);
+      // A phone out of storage can still play a verified phrase this time.
+      // Keep strict write requirements for installation and downloadable runtimes.
+      async function saveVerified(response) {
+        try { await cache.put(url.href, response.clone()); }
+        catch (error) { if (!clip) throw error; }
+        return serve(response);
+      }
       // A browser can evict an individual file. Recover only this exact release's bytes.
       // An on-demand file first used after this release was installed sits in the previous release's cache.
       for (const old of await completeCaches()) {
         const hit = await old.cache.match(url.href);
         if (hit && await digest(hit) === asset.sha256) {
           checkAborted(signal);
-          await (await caches.open(CACHE)).put(url.href, hit.clone());
-          return hit;
+          return await saveVerified(hit);
         }
       }
       const response = await fetchAsset(asset, url.href, signal, "no-store");
       checkAborted(signal);
-      await (await caches.open(CACHE)).put(url.href, response.clone());
-      return response;
+      return await saveVerified(response);
     } catch {} finally {
       if (runtime?.key && runtimeRequests.get(runtime.key) === runtime) runtimeRequests.delete(runtime.key);
     }

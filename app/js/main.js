@@ -48,7 +48,19 @@ function startNavigation() {
 
 async function boot() {
   initLayout();
-  await Promise.all([setLanguage(prefs.uiLang), initModes()]);
+  try {
+    await setLanguage(prefs.uiLang);
+  } catch (error) {
+    // The full-screen app would hide a banner appended below it. No tabs have
+    // started yet, so present a usable recovery screen even without translations.
+    console.error(error);
+    const zh = /^zh/.test(prefs.uiLang);
+    document.body.replaceChildren(h("main", { class: "view" }, h("div", { class: "wrap stack" },
+      h("p", { class: "banner", role: "alert" }, zh ? "页面没能加载，请检查网络后再试。" : "ASound couldn’t load. Check your connection and try again."),
+      h("button", { type: "button", class: "btn primary", onclick: () => location.reload() }, zh ? "重新加载" : "Reload"))));
+    return;
+  }
+  initModes();
   initSpeechFeedback();
   syncLabels();
   registerTab("talk", () => { if (state.talkView === "home") renderTalkHome(); });

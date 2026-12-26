@@ -43,7 +43,7 @@ export function renderMe() {
     disclosure("me-profile", t("me.profileTitle"), profileCard, { note: p ? p.field || "" : t("ui.optional") }),
     voiceSection,
     lastCheck ? h("p", { class: "note-card" }, t("me.lastCheck", { date: fmtDate(lastCheck.at), score: lastCheck.score })) : null,
-    h("p", { class: "hint-line app-version", "aria-label": "ASound V1.02" }, "ASound · V1.02"));
+    h("p", { class: "hint-line app-version", "aria-label": "ASound V1.1.0" }, "ASound · V1.1.0"));
 }
 
 function placementCard(again) {
