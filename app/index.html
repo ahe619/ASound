@@ -4,6 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ASound</title>
+<script>
+// Keep explicit destinations, desktop/app launches and existing learners' work intact.
+(() => {
+  if (location.protocol !== "https:" || location.hash || location.search || /; wv\)/.test(navigator.userAgent)) return;
+  let home;
+  try {
+    home = localStorage.getItem("asound.home.v1");
+    if (!home && Object.keys(localStorage).some(key => key.startsWith("asound."))) return;
+  } catch {}
+  if (home === "beginner" || (!home && /^zh(?:-|$)/i.test(navigator.language))) {
+    document.documentElement.dataset.openingCourse = "true";
+    location.replace("learn.html");
+  }
+})();
+</script>
 <link rel="icon" href="img/logo.svg" type="image/svg+xml">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
@@ -19,6 +34,7 @@
 <link rel="stylesheet" href="css/interface.css">
 <script defer src="js/local-ai.js"></script>
 <script defer src="js/voice-input.js"></script>
+<template id="full-preloads">
 <!-- modulepreload:start -->
 <link rel="modulepreload" href="js/accent.js">
 <link rel="modulepreload" href="js/ai.js">
@@ -55,13 +71,21 @@
 <link rel="modulepreload" href="js/word-study-core.js">
 <link rel="modulepreload" href="js/word-study.js">
 <!-- modulepreload:end -->
+</template>
+<script>
+// The speculative parser must not preload the full module graph during a course redirect.
+if (!document.documentElement.dataset.openingCourse) {
+  document.head.append(document.getElementById("full-preloads").content);
+}
+</script>
 <script type="module" src="js/main.js"></script>
 </head>
 <body>
 <div class="app">
   <header class="topbar">
     <div class="wrap">
-      <div class="brand"><img class="brand-mark" src="img/logo.svg" alt="" width="34" height="34"><span class="brand-name">ASound</span><small class="app-version">V1.02</small></div>
+      <div class="brand"><img class="brand-mark" src="img/logo.svg" alt="" width="34" height="34"><span class="brand-name">ASound</span><small class="app-version">V1.1.0</small></div>
+      <a class="beginner-entry" href="learn.html">入门课</a>
       <nav class="tabs" role="tablist" data-i18n-label="nav.label">
         <button class="tab" role="tab" id="tab-talk" aria-selected="true" data-i18n="tab.talk"></button>
         <button class="tab" role="tab" id="tab-accent" aria-selected="false" data-i18n="tab.accent"></button>

@@ -6,6 +6,20 @@
 .topbar .wrap { min-height: 64px; }
 .brand { font-size: 19px; letter-spacing: -.025em; gap: 9px; }
 .brand-mark { border-radius: 10px; }
+.beginner-entry {
+  display: inline-flex; align-items: center; min-height: 44px; padding-inline: 10px;
+  border-radius: 10px; background: var(--blue-soft); color: var(--blue);
+  font-size: 15px; font-weight: 650; white-space: nowrap; text-decoration: none;
+}
+html:not(:lang(zh)) .beginner-entry { display: none; }
+@media (max-width: 380px) {
+  :root:lang(zh) .topbar .brand-name { display: none; }
+}
+@media (min-width: 601px) and (max-width: 920px) {
+  :root:lang(zh) .topbar .wrap { flex-wrap: wrap; gap: 4px 8px; padding-block: 6px; }
+  :root:lang(zh) .topbar .tabs { order: 3; width: 100%; justify-content: space-between; }
+  :root:lang(zh) .topbar #theme-toggle { margin-left: auto; }
+}
 .app-version { display: inline-block; font-size: 11px; font-weight: 500; letter-spacing: 0; color: var(--muted); white-space: nowrap; }
 .lookup-actions, .lookup-forms { display: flex; flex-wrap: wrap; gap: 8px; }
 .lookup-meaning { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; }

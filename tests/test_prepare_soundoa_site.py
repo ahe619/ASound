@@ -35,6 +35,48 @@ class SoundoaPreparationTests(unittest.TestCase):
     def run_prepare(self, **kwargs):
         return prepare(project_root=self.root, **kwargs)
 
+    def put_beginner_course(self):
+        self.put("learn.html", '<link rel="manifest" href="learn.webmanifest"><script src="js/beginner.js"></script>')
+        self.put("learn.webmanifest", '{"start_url":"./learn.html"}')
+        self.put("img/beginner.svg", '<svg xmlns="http://www.w3.org/2000/svg"/>')
+        self.put("img/beginner-1.webp", "welcome illustration")
+        self.put("js/beginner.js", "console.log('beginner')")
+        self.put("js/beginner-course.js", "export const lessons = [];")
+        self.put("js/beginner-player.js", "export function createPlayer() {}")
+        self.put("js/beginner-progress.js", "export const progress = {};")
+        self.put("css/beginner.css", "body { margin: 0; }")
+        for n in range(1, 4):
+            self.put(f"beginner-audio/greetings-{n}.mp3", f"recording {n}")
+            self.put(f"beginner-audio/greetings-{n}-slow.mp3", f"slow recording {n}")
+
+    def test_beginner_landing_and_first_lesson_offline_with_verified_on_demand_audio(self):
+        self.put_beginner_course()
+        first = {f"beginner-audio/greetings-{n}{suffix}.mp3" for n in range(1, 4) for suffix in ("", "-slow")}
+        other = "beginner-audio/thanks-1.mp3"
+        self.put(other, "recording " + other)
+        result = self.run_prepare()
+        site = Path(result["output"]) / "site"
+        assets = {item["url"]: item for item in verify_site(site)}
+        with zipfile.ZipFile(result["archive"]) as archive:
+            for name in first | {"learn.html", "learn.webmanifest", "img/beginner.svg", "img/beginner-1.webp",
+                                 "js/beginner.js", "js/beginner-course.js", "js/beginner-player.js",
+                                 "js/beginner-progress.js", "css/beginner.css"}:
+                self.assertFalse(assets[name].get("lazy"))
+                self.assertEqual(archive.read("soundoa-site/site/" + name), (self.source / name).read_bytes())
+            self.assertTrue(assets[other]["lazy"])
+            self.assertEqual(archive.read("soundoa-site/site/" + other), (self.source / other).read_bytes())
+        (site / other).write_bytes(b"damaged")
+        with self.assertRaisesRegex(ValueError, "hash mismatch"):
+            verify_site(site)
+
+    def test_beginner_landing_needs_the_whole_first_lesson_for_offline_use(self):
+        for missing in ["beginner-audio/greetings-3.mp3", "learn.webmanifest", "learn.html", "js/beginner.js"]:
+            with self.subTest(missing=missing):
+                self.put_beginner_course()
+                (self.source / missing).unlink()
+                with self.assertRaisesRegex(ValueError, f"Missing beginner course asset: {missing}"):
+                    self.run_prepare()
+
     def test_bundle_separates_public_assets_from_operator_instructions_and_secrets(self):
         self.put("models/weights.bin", "private weights")
         self.put(".env", "private-key")

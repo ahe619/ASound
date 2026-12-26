@@ -25,10 +25,13 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parent.parent
 MARKER = ".asound-web-build"
-DIRECTORIES = {"audio", "css", "fonts", "img", "js", "kokoro", "locales", "vendor", "vocabulary", "dictionary"}
+DIRECTORIES = {"audio", "beginner-audio", "css", "fonts", "img", "js", "kokoro", "locales", "vendor", "vocabulary", "dictionary"}
 ROOT_FILES = {"index.html", "manifest.webmanifest", "packs.json"}
-OPTIONAL_ROOT_FILES = {"repair.html", "voice-check.html"}
-LAZY_PREFIXES = ("audio/", "vendor/", "kokoro/", "img/vocabulary/", "vocabulary/relations.json", "dictionary/",
+OPTIONAL_ROOT_FILES = {"learn.html", "learn.webmanifest", "repair.html", "voice-check.html"}
+FIRST_LESSON_AUDIO = {f"beginner-audio/greetings-{n}{suffix}.mp3" for n in range(1, 4) for suffix in ("", "-slow")}
+BEGINNER_SHELL = {"learn.html", "learn.webmanifest", "css/beginner.css", "js/beginner.js",
+                  "js/beginner-course.js", "js/beginner-player.js", "js/beginner-progress.js"}
+LAZY_PREFIXES = ("audio/", "beginner-audio/", "vendor/", "kokoro/", "img/vocabulary/", "vocabulary/relations.json", "dictionary/",
                  "vocabulary/illustrations.json", "vocabulary/cet-2016-index.json")  # provenance/reference, not read at run time
 RELEASE_LINE = 'const RELEASE = "development"; // @asound-release'
 ASSETS_LINE = 'const ASSETS = []; // @asound-assets'
@@ -171,9 +174,14 @@ def build(source, output, version, license_file=None, model_base_url=None, model
         assets = [{"url": p.relative_to(stage).as_posix(), "sha256": digest(p.read_bytes())}
                   for p in sorted(stage.rglob("*")) if p.is_file() and p.name != ".nojekyll"
                   and p.relative_to(stage).as_posix() not in optional_files]
-        # Speech runtimes and word pictures are cached on first use, not on install (see sw.js).
+        # A fresh offline learner can listen to the first lesson without a model.
+        # Other lessons join the verified cache only as they are used.
+        if (stage / "learn.html").is_file() or (stage / "learn.webmanifest").is_file():
+            for name in sorted(FIRST_LESSON_AUDIO | BEGINNER_SHELL):
+                if not (stage / name).is_file() or not (stage / name).stat().st_size:
+                    raise ValueError(f"Missing beginner course asset: {name}")
         for asset in assets:
-            if asset["url"].startswith(LAZY_PREFIXES):
+            if asset["url"].startswith(LAZY_PREFIXES) and asset["url"] not in FIRST_LESSON_AUDIO:
                 asset["lazy"] = True
             if download_bases and voice_download_asset(asset["url"]):
                 asset["mirrors"] = [f"{base}/assets/{asset['sha256']}/{asset['url']}" for base in download_bases]

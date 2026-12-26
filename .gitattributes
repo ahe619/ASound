@@ -1,0 +1,3 @@
+# Dictionary manifests validate the exact byte length and SHA-256 of each shard.
+app/dictionary/shards/*.json text eol=lf
+app/beginner-audio/*.mp3 binary

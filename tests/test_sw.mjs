@@ -17,6 +17,7 @@ class CacheStorage {
     if (!this.data.has(name)) this.data.set(name, new Map());
     const rows = this.data.get(name);
     return {
+      keys: async () => [...rows.keys()].map(url => new Request(url)),
       match: async (key) => rows.get(String(key.url || key))?.clone(),
       put: async (key, response) => { rows.set(String(key.url || key), response.clone()); },
     };
@@ -88,6 +89,82 @@ test("a release installs atomically and pins offline resources without auto-acti
   assert.deepEqual(w.fetched, []);
   assert.equal(await w.get("models/large.bin"), undefined);
   assert.equal(await w.get("api/health"), undefined);
+});
+
+test("lessons work offline and media probes never replace a full cached recording with a fragment", async () => {
+  const first = "beginner-audio/greetings-1.mp3", other = "beginner-audio/thanks-1.mp3";
+  const files = { "index.html": "full site", "learn.html": "lessons", [first]: "hello", [other]: "thank you" };
+  const manifest = assets(files).map(asset => asset.url === other ? { ...asset, lazy: true } : asset);
+  const w = worker("beginner", files, new CacheStorage(), manifest);
+  const range = (path, value) => w.dispatch("fetch", {
+    request: new Request(new URL(path, SCOPE), { headers: { Range: value } }),
+  });
+  await w.dispatch("install");
+  assert.equal(w.fetched.includes(other), false);
+  w.interceptFetch = request => {
+    assert.equal(request.headers.has("Range"), false);
+    return new Response(files[other]);
+  };
+  const probe = await range(other, "bytes=0-1");
+  assert.equal(probe.status, 206);
+  assert.equal(probe.headers.get("Content-Range"), "bytes 0-1/9");
+  assert.equal(probe.headers.get("Content-Length"), "2");
+  assert.equal(probe.headers.get("Content-Type"), "audio/mpeg");
+  assert.equal(await probe.text(), "th");
+  w.interceptFetch = () => { throw Error("offline"); };
+  w.fetched.length = 0;
+  assert.equal(await (await w.get("learn.html?from=home")).text(), "lessons");
+  assert.equal(await (await range(first, "bytes=1-")).text(), "ello");
+  assert.equal(await (await range(other, "bytes=-3")).text(), "you");
+  assert.equal(await (await range(other, "bytes=6-99")).text(), "you");
+  const beyond = await range(other, "bytes=20-");
+  assert.equal(beyond.status, 416);
+  assert.equal(beyond.headers.get("Content-Range"), "bytes */9");
+  assert.equal((await range(first, "bytes=2-1")).status, 416);
+  assert.equal(await (await w.get(first)).text(), files[first]);
+  assert.equal(await (await w.get(other)).text(), files[other]);
+  assert.deepEqual(w.fetched, []);
+});
+
+test("storage full: a verified lesson can play without claiming it was saved offline", async () => {
+  const clip = "beginner-audio/thanks-1.mp3", runtime = "vendor/runtime.wasm";
+  const files = { "index.html": "full site", [clip]: "thank you", [runtime]: "runtime" };
+  const manifest = assets(files).map(asset => asset.url === "index.html" ? asset : { ...asset, lazy: true });
+  const w = worker("full", files, new CacheStorage(), manifest);
+  await w.dispatch("install");
+  const cache = await w.storage.open(prefix + "full");
+  cache.put = async () => { throw new DOMException("storage full", "QuotaExceededError"); };
+  w.storage.open = async () => cache;
+  assert.equal(await (await w.get(clip)).text(), "thank you");
+  assert.equal(await cache.match(SCOPE + clip), undefined);
+  const part = await w.dispatch("fetch", {
+    request: new Request(new URL(clip, SCOPE), { headers: { Range: "bytes=1-3" } }),
+  });
+  assert.equal(part.status, 206);
+  assert.equal(await part.text(), "han");
+  assert.equal((await w.get(runtime)).status, 503);
+  w.files[clip] = "tampered";
+  assert.equal((await w.get(clip)).status, 503);
+  delete w.files[clip];
+  assert.equal((await w.get(clip)).status, 503);
+});
+
+test("a slow first install fetches several shell files together and never publishes an incomplete snapshot", async () => {
+  const files = { "index.html": "page", "learn.html": "course", "styles.css": "css", "main.js": "js", "late.js": "more" };
+  const w = worker("slow", files);
+  let pending = 0, peak = 0;
+  w.interceptFetch = async request => {
+    pending++;
+    peak = Math.max(peak, pending);
+    const path = request.url.slice(SCOPE.length);
+    await new Promise(resolve => setTimeout(resolve, path === "learn.html" ? 1 : 20));
+    pending--;
+    return new Response(path === "learn.html" ? "invalid" : files[path]);
+  };
+  await assert.rejects(w.dispatch("install"), /could not be verified/);
+  assert.ok(peak > 1 && peak <= 4);
+  assert.equal(pending, 0);
+  assert.equal(w.storage.data.has(prefix + "slow"), false);
 });
 
 const voiceRuntime = "kokoro/ort-cpu/ort-wasm-simd-threaded.wasm";
